@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Xem trang đã lưu</title>
+<style>
+html,body{margin:0;height:100%;font:16px sans-serif}
+body{display:flex;flex-direction:column}
+label{display:block;padding:10px;background:#111;color:#fff;text-align:center}
+iframe{flex:1;width:100%;border:0}
+input{display:none}
+</style>
+</head>
+<body>
+<label>📂 <span id="name">Chọn file HTML đã lưu</span><input type="file" id="pick" accept=".html,.htm,text/html"></label>
+<iframe id="view" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe>
+<script>
+document.getElementById('pick').onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  document.getElementById('name').textContent = file.name;
+  document.getElementById('view').srcdoc = await file.text();
+};
+</script>
+</body>
+</html>
