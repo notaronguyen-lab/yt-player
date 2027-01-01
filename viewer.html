@@ -6,13 +6,16 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Xem trang đã lưu</title>
 <style>
-body{margin:0;font:18px sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;background:#111}
-label{color:#111;background:#fff;padding:16px 24px;border-radius:12px}
+body{margin:0;font:18px sans-serif;display:flex;flex-direction:column;gap:14px;min-height:100vh;align-items:center;justify-content:center;background:#111}
+label,button{font:18px sans-serif;color:#111;background:#fff;border:0;padding:16px 24px;border-radius:12px}
+[hidden]{display:none}
 input{display:none}
 </style>
 </head>
 <body>
 <label><span id="name">📂 Chọn file HTML đã lưu</span><input type="file" id="pick" accept=".html,.htm,text/html"></label>
+<button id="again" hidden></button>
+<button id="clear" hidden>Xoá file đã nhớ</button>
 <script>
 // Chạy bên trong trang đã lưu: nút chọn file khác + sửa khung video của file lưu bằng bản cũ
 function helper() {
@@ -32,17 +35,35 @@ function helper() {
     b.textContent = '📂';
     b.title = 'Chọn file khác';
     b.style.cssText = 'all:initial;position:fixed;left:8px;top:50%;z-index:2147483647;background:#111c;font-size:20px;padding:8px 10px;border-radius:20px';
-    b.onclick = () => location.reload();
+    b.onclick = () => {
+      try { sessionStorage.setItem('viewer-pick', '1'); } catch {}
+      location.reload();
+    };
+    // Nhớ vị trí cuộn để tải lại vẫn ở đúng chỗ
+    const save = () => { try { sessionStorage.setItem('viewer-scroll', scrollY); } catch {} };
+    addEventListener('pagehide', save);
+    addEventListener('scrollend', save);
+    let y = 0;
+    try { y = +sessionStorage.getItem('viewer-scroll') || 0; } catch {}
+    setTimeout(() => scrollTo(0, y), 300);
     document.documentElement.append(b);
   };
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', fix);
   else fix();
 }
-document.getElementById('pick').onchange = async e => {
-  const file = e.target.files[0];
-  if (!file) return;
-  document.getElementById('name').textContent = 'Đang mở ' + file.name + '…';
-  const html = await file.text();
+// File được nhớ trong IndexedDB của trình duyệt, chỉ nằm trên máy này
+const store = mode => new Promise((ok, no) => {
+  const r = indexedDB.open('viewer', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('files');
+  r.onsuccess = () => ok(r.result.transaction('files', mode).objectStore('files'));
+  r.onerror = () => no(r.error);
+});
+const wait = req => new Promise((ok, no) => { req.onsuccess = () => ok(req.result); req.onerror = () => no(req.error); });
+const $ = id => document.getElementById(id);
+
+const show = async file => {
+  $('name').textContent = 'Đang mở ' + file.name + '…';
+  const html = await file.blob.text();
   const add = '<script>(' + helper + ')()<\/script>';
   // Ghi thẳng ra trang (không dùng khung) để layout tính đúng theo màn hình
   document.open();
@@ -50,6 +71,39 @@ document.getElementById('pick').onchange = async e => {
   document.write(add);
   document.close();
 };
+
+$('pick').onchange = async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const file = { name: f.name, blob: f };
+  try {
+    sessionStorage.removeItem('viewer-scroll');
+    const s = await store('readwrite');
+    await wait(s.put(file, 'last'));
+    await new Promise((ok, no) => { s.transaction.oncomplete = ok; s.transaction.onabort = no; });
+  } catch {
+    alert('Không nhớ được file này (thiếu dung lượng hoặc đang ở tab ẩn danh). Vẫn mở bình thường.');
+  }
+  show(file);
+};
+
+(async () => {
+  let file, pick = false;
+  try {
+    pick = sessionStorage.getItem('viewer-pick');
+    sessionStorage.removeItem('viewer-pick');
+    file = await wait((await store('readonly')).get('last'));
+  } catch {}
+  if (!file) return;
+  if (!pick) return show(file);
+  $('again').textContent = '↩ Mở lại ' + file.name;
+  $('again').hidden = $('clear').hidden = false;
+  $('again').onclick = () => show(file);
+  $('clear').onclick = async () => {
+    await wait((await store('readwrite')).delete('last'));
+    $('again').hidden = $('clear').hidden = true;
+  };
+})();
 </script>
 </body>
 </html>
