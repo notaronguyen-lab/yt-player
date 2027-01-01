@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gộp file đã lưu</title>
+<style>body{font:17px/1.6 sans-serif;max-width:640px;margin:32px auto;padding:0 16px}input{font-size:16px}pre{white-space:pre-wrap}.btn{display:inline-block;background:#111;color:#fff;padding:12px 18px;border-radius:8px;text-decoration:none}</style>
+<h2>Gộp nhiều file thành một file HTML</h2>
+<p>Chọn cùng lúc tất cả file phần (-phan-, -dot-) của một trang web.</p>
+<input id="files" type="file" accept=".html,text/html" multiple>
+<pre id="log"></pre>
+<div id="out"></div>
+<script>
+(() => {
+
+  // ===== Định dạng file nhiều trang (dùng chung cho script lưu và công cụ gộp) =====
+  const norm = u => {
+    const x = new URL(u, location.href);
+    x.hash = '';
+    [...x.searchParams.keys()].forEach(k => { if (/^(utm_|fbclid|gclid)/.test(k)) x.searchParams.delete(k); });
+    x.searchParams.sort();
+    x.pathname = x.pathname.replace(/\/index\.html?$/i, '/').replace(/\/fullscreen\/?$/i, '/').replace(/([^\/])\/$/, '$1');
+    return x.href;
+  };
+  const hash = s => {
+    let a = 0x811c9dc5, b = 0x01000193;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b ^ c, 2246822519); }
+    return s.length.toString(36) + '-' + (a >>> 0).toString(36) + (b >>> 0).toString(36);
+  };
+  const refsOf = s => [...new Set([...s.matchAll(/@@A(\d+)@@/g)].map(m => +m[1]))];
+  const wrapText = v => JSON.stringify(v).replace(/</g, '\\u003c');
+  // Khi mở file: chỉ giải mã đúng trang đang xem và tài nguyên của nó
+  const boot = () => {
+    const meta = JSON.parse(document.getElementById('site-meta').textContent);
+    const read = id => JSON.parse(document.getElementById(id).textContent);
+    const memo = {};
+    const expand = s => s.replace(/@@A(\d+)@@/g, (m, n) => memo[n] ?? (memo[n] = expand(read('a' + n))));
+    const current = () => Math.min(+(location.hash.match(/^#p=(\d+)/)?.[1] || 0), meta.pages.length - 1);
+    const map = {}, other = {};
+    meta.pages.forEach((p, i) => map[p.url] = i);
+    for (const k in meta.alias) if (meta.alias[k] in map) map[k] = map[meta.alias[k]];
+    Object.assign(other, meta.other);
+    for (const k in meta.alias) if (meta.alias[k] in other) other[k] = other[meta.alias[k]];
+    const nav = (map, other, norm) => {
+      addEventListener('hashchange', () => location.reload());
+      const handle = e => {
+        const a = e.target.closest?.('a[href]');
+        if (!a) return;
+        const h = a.getAttribute('href');
+        if (h.startsWith('#')) {
+          if (!e.defaultPrevented) { e.preventDefault(); a.ownerDocument.getElementById(h.slice(1))?.scrollIntoView(); }
+          return;
+        }
+        let k; try { k = norm(a.href); } catch { return; }
+        if (a.hasAttribute('data-toggle') || a.hasAttribute('data-bs-toggle')) return;
+        if (map[k] === undefined) {
+          if (other[k] !== undefined) { e.preventDefault(); e.stopPropagation(); alert('Trang này nằm ở file phần ' + other[k]); }
+          return;
+        }
+        e.preventDefault(); e.stopPropagation();
+        location.hash = 'p=' + map[k];
+      };
+      // Gắn cả vào các khung lồng nhau
+      const hook = d => {
+        d.addEventListener('click', handle, true);
+        d.querySelectorAll('iframe').forEach(f => {
+          const go = () => { try { if (f.contentDocument) hook(f.contentDocument); } catch {} };
+          f.addEventListener('load', go);
+          go();
+        });
+      };
+      hook(document);
+    };
+    const data = o => JSON.stringify(o).replace(/</g, '\\u003c');
+    const add = '<script>addEventListener("load",()=>(' + nav + ')(' + data(map) + ',' + data(other) + ',' + norm + '))<\/script>';
+    setTimeout(() => {
+      const html = expand(read('p' + current()));
+      document.open(); document.write(html); document.write(add); document.close();
+    });
+  };
+  // Ghép từ các khối Blob, không tạo chuỗi khổng lồ trong RAM
+  const assemble = (meta, chunks) => {
+    const end = '</scr' + 'ipt>';
+    const parts = ['<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body>Đang mở…'];
+    for (const c of chunks) parts.push('<script type="text/plain" id="' + c.id + '"' + (c.h ? ' data-h="' + c.h + '"' : '') + '>', c.blob, end);
+    parts.push('<script type="application/json" id="site-meta">' + wrapText(meta) + end, '<script>const norm=' + norm + ';(' + boot + ')()' + end);
+    return new Blob(parts, { type: 'text/html;charset=utf-8' });
+  };
+
+  const $ = id => document.getElementById(id);
+  const say = t => { $('log').textContent += t + '\n'; };
+  // Đọc một file đã lưu (định dạng mới theo khối, hoặc bản 3.x cũ)
+  const parse = text => {
+    const body = id => {
+      const tag = '<script type="application/json" id="' + id + '">', at = text.indexOf(tag);
+      return at < 0 ? null : JSON.parse(text.slice(at + tag.length, text.indexOf('<', at + tag.length)));
+    };
+    const meta = body('site-meta');
+    if (meta) {
+      const assets = {}, pages = [], re = /<script type="text\/plain" id="([ap])(\d+)"(?: data-h="([^"]*)")?>/g;
+      for (let x; (x = re.exec(text));) {
+        const end = text.indexOf('<', re.lastIndex), raw = text.slice(re.lastIndex, end);
+        if (x[1] === 'a') assets[x[2]] = { raw, h: x[3] }; else pages[x[2]] = raw;
+        re.lastIndex = end;
+      }
+      return { meta, assets, pages };
+    }
+    const old = body('site-data');
+    return old && {
+      meta: { pages: old.pages.map(p => ({ url: p.url, title: p.title })), alias: old.alias, other: {} },
+      assets: Object.fromEntries(old.assets.map((a, i) => [i, { raw: wrapText(a) }])),
+      pages: old.pages.map(p => wrapText(p.html))
+    };
+  };
+  $('files').onchange = async e => {
+    $('log').textContent = ''; $('out').textContent = '';
+    const files = [...e.target.files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    const assets = [], byKey = new Map(), pages = new Map(), alias = {}, wanted = {};
+    for (const file of files) {
+      let f;
+      try { f = parse(await file.text()); } catch (err) { say('✗ ' + file.name + ': file hỏng hoặc chưa tải xong'); continue; }
+      if (!f) { say('✗ ' + file.name + ': không phải file nhiều trang'); continue; }
+      const map = {};
+      const remap = s => s.replace(/@@A(\d+)@@/g, (m, n) => '@@A' + take(n) + '@@');
+      const take = n => {
+        if (n in map) return map[n];
+        const raw = remap(f.assets[n].raw), refs = refsOf(raw);
+        const h = !refs.length && f.assets[n].h ? f.assets[n].h : hash(raw);
+        if (!byKey.has(h)) { byKey.set(h, assets.length); assets.push({ h, refs, blob: new Blob([raw]) }); }
+        return map[n] = byKey.get(h);
+      };
+      f.meta.pages.forEach((p, i) => {
+        if (f.pages[i] === undefined) return;
+        const raw = remap(f.pages[i]);
+        pages.set(p.url, { url: p.url, title: p.title, refs: refsOf(raw), blob: new Blob([raw]) });
+      });
+      Object.assign(alias, f.meta.alias);
+      Object.assign(wanted, f.meta.other);
+      say('✓ ' + file.name + ': ' + f.meta.pages.length + ' trang');
+    }
+    if (!pages.size) return;
+    const used = new Set();
+    const mark = r => { if (!used.has(r)) { used.add(r); assets[r].refs.forEach(mark); } };
+    const list = [...pages.values()];
+    list.forEach(p => p.refs.forEach(mark));
+    const chunks = [...used].map(r => ({ id: 'a' + r, h: assets[r].h, blob: assets[r].blob }))
+      .concat(list.map((p, i) => ({ id: 'p' + i, blob: p.blob })));
+    const blob = assemble({ pages: list.map(p => ({ url: p.url, title: p.title })), alias, other: {} }, chunks);
+    const name = files[0].name.replace(/\.html?$/i, '').replace(/(-(phan|dot)-\d+|-tam)$/, '') + '-gop.html';
+    const missing = Object.keys(wanted).filter(u => !pages.has(u)).length;
+    say('Tổng: ' + list.length + ' trang, ' + (blob.size / 1048576).toFixed(1) + ' MB' + (missing ? '\n⚠ Còn thiếu ' + missing + ' trang nằm ở phần chưa chọn' : ''));
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name; a.textContent = '⬇ Tải ' + name; a.className = 'btn';
+    $('out').append(a);
+  };
+
+})();
+</script>
