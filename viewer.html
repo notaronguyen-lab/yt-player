@@ -63,12 +63,17 @@ const $ = id => document.getElementById(id);
 
 const show = async file => {
   $('name').textContent = 'Đang mở ' + file.name + '…';
-  const html = await file.blob.text();
   const add = '<script>(' + helper + ')()<\/script>';
+  // Đọc và ghi từng mẩu 1 MB: không giữ cả file thành một chuỗi, trang không bị đơ
+  const decoder = new TextDecoder(), STEP = 1048576, blob = file.blob;
   // Ghi thẳng ra trang (không dùng khung) để layout tính đúng theo màn hình
   document.open();
-  document.write(html);
-  document.write(add);
+  for (let at = 0; at < blob.size; at += STEP) {
+    const bytes = await blob.slice(at, at + STEP).arrayBuffer();
+    document.write(decoder.decode(bytes, { stream: true }));
+    if (at + STEP < blob.size) await new Promise(r => setTimeout(r));
+  }
+  document.write(decoder.decode() + add);
   document.close();
 };
 
